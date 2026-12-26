@@ -20,7 +20,7 @@ concurrency:
 jobs:
   train:
     # Only the main branch may publish.
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
