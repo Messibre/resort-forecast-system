@@ -3,7 +3,7 @@
 `data/ethiopian_holidays.csv` holds 2023 to 2030. Do not edit it by hand. Change `training/ethiopian_calendar.py`, then run
 `python scripts/make_holidays.py` and copy the file to `prediction-api/data/`. A test fails when the file and the code differ.
 
-The training job needs holidays for the next 400 days. It stops with a clear message from late November 2029 if no year is added.
+The training job needs holidays for the next 400 days. It stops with a clear message from 24 August 2029 if no year is added.
 
 ## Fixed days
 

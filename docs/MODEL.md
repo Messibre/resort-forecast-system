@@ -51,7 +51,7 @@ The model file holds the full history of rooms sold. The job refuses to upload t
 
 ## Go back to an older model
 
-1. The owner opens Settings, Forecast model, and chooses "Go back". Or call `POST /model/rollback`, or `POST /model/activate`
+1. The owner goes back to the earlier model in Settings. Or call `POST /model/rollback`, or `POST /model/activate`
    with a version. The API checks the file again first.
 2. The next daily run can publish a new model. To stay on the old one, turn the workflow off in GitHub, Actions.
 
