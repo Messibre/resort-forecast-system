@@ -1,0 +1,9 @@
+# The API (prediction-api) uses the same prophet, pandas, numpy, cmdstanpy and huggingface-hub. Change them together.
+prophet==1.6.0
+pandas==3.1.2
+numpy==2.4.6
+cmdstanpy==2.0.0
+huggingface-hub==2.8.0
+postgrest==2.34.3
+httpx==0.28.1
+tzdata==2026.6

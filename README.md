@@ -1,276 +1,84 @@
-# Resort Forecast System
+# Gezana Solution: model training
 
-## Overview
+This repository trains the forecast of rooms sold per day. It is one of three:
 
-This repository contains a demand forecasting platform for resort operations.
+| Repository | What it does |
+|---|---|
+| `kuriftu-resort` | The website |
+| `prediction-api` | The API. It loads the model made here. Its `docs/CONTRACT.md` is the agreement between all three |
+| `resort-forecast-system` | This one. A job that trains, tests and publishes the model |
 
-Core components:
+Every day at 02:00 UTC (05:00 in Addis Ababa) GitHub Actions runs `scripts/train.py`. The job:
 
-- Prediction API in prediction-api using FastAPI
-- Automated model training in scripts/train.py
-- Holiday and event-aware modeling for Prophet
-- Model artifact storage on Hugging Face
-- Data and operational tables in Supabase
-- Daily retraining via GitHub Actions
+1. reads rooms sold and events with its own limited database login,
+2. checks the data and stops on serious problems,
+3. tests the model on past weeks against two simple methods,
+4. stops if the model is not better, and publishes nothing,
+5. uploads the model to a private Hugging Face repository and adds a row to `model_versions`,
+6. asks the API to check and use it.
 
-High-level flow:
+More: [docs/MODEL.md](docs/MODEL.md) (how it works, rollback, results) and [docs/HOLIDAYS.md](docs/HOLIDAYS.md).
 
-1. Training job reads occupancy history, events, holidays, and feedback data.
-2. Prophet model is trained and uploaded to Hugging Face.
-3. API loads the latest model on startup and can reload on demand.
-4. Managers can submit overrides and feedback to improve future retraining.
+## Try it on your computer
 
-## How To Add Events
+You need Python 3.11. This uses invented data and publishes nothing:
 
-Events are stored in the Supabase events table and are used during training and forecast adjustment.
-
-Recommended columns:
-
-- date
-- event_name
-- event_type
-- expected_impact
-- source
-
-Example SQL:
-
-```sql
-insert into events (date, event_name, event_type, expected_impact, source)
-values
-  ('2026-04-10', 'City Marathon', 'sports', 'high', 'admin'),
-  ('2026-04-14', 'Tech Conference', 'conference', 'medium', 'admin');
+```bash
+python3.11 -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+python scripts/try_invented_data.py
+pytest -q
 ```
 
-Notes:
+With the local stack from `prediction-api/dev`, use `python scripts/train.py` and the settings below.
+Add `PUBLISH_TARGET=local:/full/path` to store a model in a folder. The API can read it when `APP_ENV=development`.
 
-- date should be in YYYY-MM-DD format.
-- expected_impact is typically low, medium, or high.
+## Settings
 
-## How To Adjust Staffing Rules
+| Name | Where in GitHub | Needed | Meaning |
+|---|---|---|---|
+| `SUPABASE_URL` | secret | always | Project address, without `/rest/v1` |
+| `SUPABASE_ANON_KEY` | secret | always | Sent as the `apikey` header. It gives no access by itself |
+| `TRAINER_TOKEN` | secret | always | The job's own database login, see below |
+| `HF_TOKEN` | secret | to publish | Hugging Face token that can write to this one repository only |
+| `RELOAD_TOKEN` | secret | to publish | The same value as `RELOAD_TOKEN` in the API, at least 24 characters |
+| `HF_REPO_ID` | variable | to publish | For example `owner/name`. The repository must exist and be **private** |
+| `API_URL` | variable | to publish | Address of the API, without a `/` at the end |
+| `MAX_ROOMS` | variable | no | Number of rooms. Higher values in the data stop the job. Set it |
+| `PUBLISH_TARGET` | set by the workflow | no | `dry-run` (default), `huggingface`, or `local:/full/path` |
+| `HORIZON_DAYS` | not used in GitHub | no | Length of each test, 7 to 90 days. Default 28, or 14 with less than a year of data |
+| `DATA_IS_INVENTED` | not used in GitHub | no | `true` marks the numbers as invented. Such a model is never sent to Hugging Face |
+| `ALLOW_PUBLIC_MODEL_REPO` | not used in GitHub | no | `true` allows a public repository. The model file holds the full room history, so do not do this |
 
-Staffing recommendations are read from the Supabase staffing_rules table.
+No longer used: `HF_MODEL_FILE` and all `SUPABASE_..._TABLE` and `SUPABASE_..._COLUMN` variables.
 
-Required columns:
+### The trainer token
 
-- department
-- guest_ratio
-- min_staff
-- max_staff
-- hourly_rate
+The token says "I am the role `trainer`". In the database this role can read `daily_occupancy (date, rooms_sold)` and
+`events (date, event_name, event_type, expected_impact)`, and can add a model with status `candidate`. It cannot read staff,
+prices or accounts, and it cannot make a model current. The role is made by migration `0003` in `prediction-api`.
 
-Default departments in this project:
-
-- housekeeping
-- front_desk
-- f_and_b
-- maintenance
-
-Example SQL update:
-
-```sql
-update staffing_rules
-set guest_ratio = 12,
-    min_staff = 4,
-    hourly_rate = 17
-where department = 'housekeeping';
+```bash
+# Put SUPABASE_JWT_SECRET in the environment first. Do not type it on the command line.
+python scripts/make_trainer_token.py --days 90 | gh secret set TRAINER_TOKEN
 ```
 
-Example SQL insert:
+- The token stops working after the chosen number of days (90 by default, 365 at most). The job then stops with a clear message
+  and the old model stays in use. Put a reminder in your calendar.
+- One token cannot be cancelled alone. If it leaks, change the JWT secret in Supabase, or run `revoke trainer from authenticator;`
+  in the database and make a new role.
+- **Newer Supabase projects** sign logins with asymmetric keys. This script only works while the project still accepts the legacy
+  JWT secret. Check this in the Supabase dashboard under JWT keys. If the legacy secret is revoked, import your own signing key in
+  Supabase and sign the same claims (`role`, `iat`, `exp`) with it. This script does not do that yet.
 
-```sql
-insert into staffing_rules (department, guest_ratio, min_staff, max_staff, hourly_rate)
-values ('security', 60, 1, null, 15.5);
-```
+## Run it by hand
 
-## How To Trigger Manual Retraining
+GitHub, Actions, Daily Model Training, Run workflow. "Only test" is on by default. Turn it off to publish.
+It publishes only from the main branch.
 
-Retraining is defined in GitHub Actions workflow .github/workflows/train_model.yml.
+## Change something
 
-Manual trigger steps:
-
-1. Open the GitHub repository.
-2. Go to Actions.
-3. Select Daily Model Training.
-4. Click Run workflow.
-
-Required GitHub secrets:
-
-- SUPABASE_URL
-- SUPABASE_ANON_KEY
-- HF_TOKEN
-
-Recommended GitHub variables:
-
-- HF_REPO_ID
-- HF_MODEL_FILE
-- SUPABASE_OCCUPANCY_TABLE
-- SUPABASE_OCCUPANCY_DATE_COLUMN
-- SUPABASE_OCCUPANCY_TARGET_COLUMN
-- SUPABASE_EVENTS_TABLE
-- SUPABASE_EVENTS_DATE_COLUMN
-- SUPABASE_EVENTS_NAME_COLUMN
-- SUPABASE_EVENTS_TYPE_COLUMN
-- SUPABASE_EVENTS_IMPACT_COLUMN
-- SUPABASE_FEEDBACK_TABLE
-- SUPABASE_FEEDBACK_DATE_COLUMN
-- SUPABASE_FEEDBACK_ACTUAL_COLUMN
-
-## Where To Find API Documentation
-
-When the API is running, FastAPI docs are available at:
-
-- /docs (Swagger UI)
-- /redoc (ReDoc)
-
-If deployed on Render, use your base URL, for example:
-
-- https://your-service.onrender.com/docs
-- https://your-service.onrender.com/redoc
-
-## API Endpoints
-
-### GET /
-
-Returns a welcome message.
-
-Response example:
-
-```json
-{
-  "message": "Welcome to the prediction API"
-}
-```
-
-### GET /health
-
-Returns health status when model is loaded.
-
-Response example:
-
-```json
-{
-  "status": "ok"
-}
-```
-
-### POST /reload
-
-Reloads latest model from Hugging Face into memory.
-
-Headers:
-
-- X-API-Token: must match RELOAD_TOKEN
-
-Response example:
-
-```json
-{
-  "status": "reloaded"
-}
-```
-
-### POST /forecast
-
-Generates future forecasts.
-
-Request body:
-
-```json
-{
-  "horizon_days": 90,
-  "include_staffing": true,
-  "total_rooms": 60
-}
-```
-
-Response includes:
-
-- date-level predictions
-- confidence bounds
-- demand class
-- occupancy percentage
-- event markers
-- override flags
-- staffing recommendation and labor cost when enabled
-
-### GET /forecast/today
-
-Quick lookup for today prediction.
-
-Query parameters:
-
-- include_staffing (default true)
-- total_rooms (default 60)
-
-Response example:
-
-```json
-{
-  "date": "2026-04-01",
-  "prediction": {
-    "date": "2026-04-01",
-    "predicted_rooms": 42.1,
-    "lower_bound": 37.2,
-    "upper_bound": 48.4,
-    "demand_class": "medium",
-    "occupancy_percentage": 70.17,
-    "events": [],
-    "is_overridden": false
-  },
-  "event_adjustment_applied": false,
-  "event_note": null
-}
-```
-
-### POST /override
-
-Creates or updates manager override for a date.
-
-Request body:
-
-```json
-{
-  "date": "2026-04-05",
-  "new_prediction": 55,
-  "reason": "Large confirmed booking",
-  "created_by": "manager_1",
-  "include_staffing": true,
-  "total_rooms": 60
-}
-```
-
-Stored fields in forecast_overrides:
-
-- date
-- original_prediction
-- new_prediction
-- reason
-- created_by
-- created_at (database-generated)
-
-### POST /feedback
-
-Stores actual vs predicted outcome for learning loop.
-
-Request body:
-
-```json
-{
-  "date": "2026-04-01",
-  "actual_rooms_sold": 46
-}
-```
-
-Stored fields in actual_vs_predicted:
-
-- date
-- predicted
-- actual
-- error
-- created_at (database-generated)
-
-## Deployment Notes
-
-- Render serves the API from prediction-api.
-- Keep secrets in Render environment variables and GitHub Actions secrets.
-- Do not commit local .env files or virtual environments.
+- Packages: edit `requirements.in`, then run `uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt`.
+  Do the same for `requirements-dev.in`. Keep prophet, pandas, numpy and cmdstanpy the same as in `prediction-api`.
+- Holidays: see [docs/HOLIDAYS.md](docs/HOLIDAYS.md). Copy the new file to `prediction-api/data/` too.
+- Before a commit: `ruff check . && ruff format --check . && mypy && pytest -q`
