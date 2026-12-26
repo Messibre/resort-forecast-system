@@ -2,32 +2,44 @@ name: Daily Model Training
 
 on:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "0 2 * * *" # 05:00 in Addis Ababa
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only test. Publish nothing."
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: train-model
+  cancel-in-progress: false
 
 jobs:
   train:
-    runs-on: ubuntu-latest
-
+    # Only the main branch may publish.
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.10"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install prophet pandas supabase joblib huggingface_hub
-
-      - name: Run training script
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --require-hashes -r requirements.txt
+      - name: Train, test and publish
         run: python scripts/train.py
         env:
+          PUBLISH_TARGET: ${{ inputs.dry_run && 'dry-run' || 'huggingface' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          TRAINER_TOKEN: ${{ secrets.TRAINER_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          RELOAD_TOKEN: ${{ secrets.RELOAD_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID }}
-          HF_MODEL_FILE: ${{ vars.HF_MODEL_FILE }}
+          API_URL: ${{ vars.API_URL }}
+          MAX_ROOMS: ${{ vars.MAX_ROOMS }}
